@@ -28,15 +28,16 @@ static const char *TAG = "robot_main";
 #define ENA_GPIO 10
 #define ENB_GPIO 9
 
-#define LEFT_MOTOR_POLARITY 1 // Whether left motor is reversed
-#define RIGHT_MOTOR_POLARITY -1 // Whether right motor is reversed
+#define LEFT_MOTOR_REVERSED_DEFAULT 0 // Whether left motor is reversed
+#define RIGHT_MOTOR_REVERSED_DEFAULT 0 // Whether right motor is reversed
 
 // Control loop timing constants
 // Not recommended to change these; will be exposed nonetheless
 #define CONTROL_LOOP_PERIOD_MS  20  // Approx. 50 Hz
 #define CONTROL_TIMEOUT_MS      4000 // Coast motors if web page does not respond for these many millis 
 
-// PWM tuning values
+// TODO: DELETE, NEVER USED
+// PWM tuning values 
 #define MOTOR_MCPWM_GROUP_ID             0
 #define MOTOR_MCPWM_TIMER_RESOLUTION_HZ  1000000  // 1 MHz -> 1 tick = 1us
 #define MOTOR_PWM_FREQ_HZ                1000     // 1 kHz
@@ -45,13 +46,16 @@ static const char *TAG = "robot_main";
 static l298n_motor_handle_t left_motor;
 static l298n_motor_handle_t right_motor;
 
+static bool left_motor_reversed = LEFT_MOTOR_REVERSED_DEFAULT;
+static bool right_motor_reversed = RIGHT_MOTOR_REVERSED_DEFAULT;
+
 // ----------- Method definitions -----------
 
 // Convenience method: sets left & right motors to specified percentage values.
 // Sign denotes direction, magnitude denotes speed.
 static void drive(int32_t left_percent, int32_t right_percent) {
-    l298n_motor_set_signed_speed(left_motor, left_percent);
-    l298n_motor_set_signed_speed(right_motor, right_percent);
+    l298n_motor_set_signed_speed(left_motor, ((left_motor_reversed) ? -1 : 1) * left_percent);
+    l298n_motor_set_signed_speed(right_motor, ((right_motor_reversed) ? -1 : 1) * right_percent);
 }
 
 // Code to run while in autonomous mode.
@@ -106,7 +110,7 @@ static void opcontrol(const joystick_data_t *js_data) {
     }
 
     // Multiply by 100 + cast to signed int32 before sending to drive() as percentages
-    drive((int32_t)(LEFT_MOTOR_POLARITY * left_norm * 100), (int32_t)(RIGHT_MOTOR_POLARITY * right_norm * 100));
+    drive((int32_t)(left_norm * 100), (int32_t)(right_norm * 100));
 }
 
 // ----------- Main entry point -----------
@@ -126,13 +130,17 @@ extern "C" void app_main(void)
     // Enter main loop
     while (1) {
         joystick_data_t js;
-        // Loads joystick data into js and stores return value in is_disconnected
-        // Note: detection logic for is_disconnected is currently bugged
-        bool is_disconnected = web_server_get_latest_joystick(&js);
+        // Loads joystick data into js and stores return value in disconnected
+        // Note: detection logic for connected is currently bugged
+        bool disconnected = web_server_get_latest_joystick(&js);
         bool stale = web_server_ms_since_latest_joystick() > CONTROL_TIMEOUT_MS;
 
+        // update polarities
+        left_motor_reversed = js.left_motor_reversed;
+        right_motor_reversed = js.right_motor_reversed;
+
         // Brake both motors as a precaution if connection dropped or is stale
-        if (is_disconnected || stale) {
+        if (disconnected || stale) {
             l298n_motor_brake(left_motor);
             l298n_motor_brake(right_motor);
         }
@@ -149,11 +157,21 @@ extern "C" void app_main(void)
         // Print logs twice a second at most
         if (now_us - last_status_log_us > 500000) { 
             last_status_log_us = now_us;
-            ESP_LOGI(TAG, "is_disconnected=%d stale=%d auton=%d steer_x=%.2f throttle_y=%.2f",
-                     is_disconnected, stale, js.is_auton, js.steer_x, js.throttle_y);
+            ESP_LOGI(TAG, "disconnected=%d stale=%d auton=%d steer_x=%.2f steer_y=%.2f throttle_x=%.2f throttle_y=%.2f left_reversed=%s right_reversed=%s",
+                     disconnected, stale, js.is_auton, js.steer_x, js.steer_y,
+                     js.throttle_x, js.throttle_y, (left_motor_reversed) ? "TRUE" : "FALSE",
+                     (right_motor_reversed) ? "TRUE" : "FALSE");
+            
+            // neither of these should run
+            if (left_motor_reversed != js.left_motor_reversed) {
+                ESP_LOGE(TAG, "local left motor polarity mismatch with received polarity from controller: should be %d, is %d", js.left_motor_reversed, left_motor_reversed);
+            }
+            if (right_motor_reversed != js.right_motor_reversed) {
+                ESP_LOGE(TAG, "local right motor polarity mismatch with received polarity from controller: should be %d, is %d", js.right_motor_reversed, right_motor_reversed);
+            }
         }
-
         // Sleep to prevent resource starvation
         vTaskDelay(pdMS_TO_TICKS(CONTROL_LOOP_PERIOD_MS));
+        
     }
 }

@@ -146,22 +146,24 @@ static esp_err_t websocket_handler(httpd_req_t *req) {
     // Handler code for when joystick data is received from the HTML page
     if (ws_packet.type == HTTPD_WS_TYPE_TEXT) {
       float steer_x, steer_y, throttle_x, throttle_y;
-      int auton_flag;
+      int is_auton, left_motor_reversed, right_motor_reversed;
 
       // Retrieve x,y values as floats from the string data received via WebSocket
-      if (sscanf(buf, "%f,%f,%f,%f,%d", &steer_x, &steer_y, &throttle_x, &throttle_y, &auton_flag) == 5) {
+      if (sscanf(buf, "%f,%f,%f,%f,%d,%d,%d", &steer_x, &steer_y, &throttle_x, &throttle_y, &is_auton, &left_motor_reversed, &right_motor_reversed) == 7) {
         if (xSemaphoreTake(s_lock, portMAX_DELAY) == pdTRUE) {
           s_latest.steer_x = steer_x;
           s_latest.steer_y = steer_y;
           s_latest.throttle_x = throttle_x;
           s_latest.throttle_y = throttle_y;
-          s_latest.is_auton = (auton_flag != 0); // auton_flag == 0 -> is_auton = false, true otherwise
+          s_latest.is_auton = (is_auton != 0); // is_auton == 0 -> is_auton = false, true otherwise
+          s_latest.left_motor_reversed = (left_motor_reversed == 1) ? true : false;
+          s_latest.right_motor_reversed = (right_motor_reversed == 1) ? true : false;
           s_last_updated_us = esp_timer_get_time();
           xSemaphoreGive(s_lock);
         }
       } else {
         // Fallback for malformed messages; will not stop execution
-        ESP_LOGW(TAG, "Ignoring unparseable websock msg: %s", buf);
+        ESP_LOGW(TAG, "Ignoring unparseable WebSocket message: %s", buf);
       }
     }
 
