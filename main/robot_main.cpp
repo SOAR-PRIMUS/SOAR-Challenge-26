@@ -36,11 +36,8 @@ static const char *TAG = "robot_main";
 #define CONTROL_LOOP_PERIOD_MS  20  // Approx. 50 Hz
 #define CONTROL_TIMEOUT_MS      4000 // Coast motors if web page does not respond for these many millis 
 
-// TODO: DELETE, NEVER USED
-// PWM tuning values 
-#define MOTOR_MCPWM_GROUP_ID             0
-#define MOTOR_MCPWM_TIMER_RESOLUTION_HZ  1000000  // 1 MHz -> 1 tick = 1us
-#define MOTOR_PWM_FREQ_HZ                1000     // 1 kHz
+// Logging frequency for joystick data 
+#define JS_LOG_PERIOD_US 2 * 1000000 // 2 * 1000000 (1 million) us = 1 log every 2 seconds 
 
 // Handles for our motors
 static l298n_motor_handle_t left_motor;
@@ -154,8 +151,10 @@ extern "C" void app_main(void)
         }
 
         int64_t now_us = esp_timer_get_time(); // Current time in microseconds
-        // Print logs twice a second at most
-        if (now_us - last_status_log_us > 500000) { 
+
+        // Write current joystick data to console
+        // Logging frequency controlled by JS_LOG_PERIOD_US
+        if (now_us - last_status_log_us > JS_LOG_PERIOD_US) { 
             last_status_log_us = now_us;
             ESP_LOGI(TAG, "disconnected=%d stale=%d auton=%d steer_x=%.2f steer_y=%.2f throttle_x=%.2f throttle_y=%.2f left_reversed=%s right_reversed=%s",
                      disconnected, stale, js.is_auton, js.steer_x, js.steer_y,
@@ -163,6 +162,7 @@ extern "C" void app_main(void)
                      (right_motor_reversed) ? "TRUE" : "FALSE");
             
             // neither of these should run
+            // contact the developer if you somehow receive these; save all logs, provide as much information as you can
             if (left_motor_reversed != js.left_motor_reversed) {
                 ESP_LOGE(TAG, "local left motor polarity mismatch with received polarity from controller: should be %d, is %d", js.left_motor_reversed, left_motor_reversed);
             }
