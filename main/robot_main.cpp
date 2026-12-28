@@ -63,7 +63,8 @@ enum class DriveMode { DISABLED, AUTON, OPCONTROL };
 static bool left_motor_reversed = LEFT_MOTOR_REVERSED_DEFAULT;
 static bool right_motor_reversed = RIGHT_MOTOR_REVERSED_DEFAULT;
 
-// current driving mode
+// Current driving mode; atomic is to ensure only one thread can mutate it at a time
+// Defaults to DriveMode::DISABLED until changed by app_main
 static std::atomic<DriveMode> active_mode{DriveMode::DISABLED};
 
 
@@ -76,7 +77,11 @@ static void drive(int32_t left_percent, int32_t right_percent) {
     l298n_motor_set_signed_speed(right_motor, ((right_motor_reversed) ? -1 : 1) * right_percent);
 }
 
-// task_drive_mode = assigned DriveMode of the task calling this shi
+
+// Current method of active_mode-aware delays during the auton task
+// Effectively delays one tick at a time and checks if DriveMode is still set to AUTON
+// If not, suspends the current task
+// Hence this should only be called from auton_task_function until a better method is found that fixes the current issues
 static void auton_delay_ms(uint32_t millis) {
     // The main control task on CPU0 doesn't require checks for active_mode
     // This should never run on CPU0, but it's a precaution all the same
@@ -85,13 +90,14 @@ static void auton_delay_ms(uint32_t millis) {
     }
 
     else {
-        TickType_t ticks = pdMS_TO_TICKS(millis);
-
-        for (; ticks-- > 0; ticks--) {
-            if (active_mode != DriveMode::AUTON) vTaskSuspend(NULL);
-            vTaskDelay(1);
+        // Convert delay time in milliseconds to CPU ticks, then count down by each tick
+        for (TickType_t ticks = pdMS_TO_TICKS(millis); ticks-- > 0; ticks--) {
+            if (active_mode != DriveMode::AUTON) vTaskSuspend(NULL); // Suspend if no longer in auton mode
+            vTaskDelay(1); // Else delay one tick and check again
         }
-        if (active_mode != DriveMode::AUTON) vTaskSuspend(NULL);
+        // Additional check to prevent rest of auton() after a delay from executing
+        // in case DriveMode suddenly changed
+        if (active_mode != DriveMode::AUTON) vTaskSuspend(NULL); 
     }    
 }
 
@@ -150,26 +156,31 @@ static void opcontrol(const joystick_data_t *js_data) {
     drive((int32_t)(left_norm * 100), (int32_t)(right_norm * 100));
 }
 
+// Function executed by auton_task; ignores any args passed
 static void auton_task_function(void *arg) {
+    // For task-specific logs
     const char *TASK_TAG = AUTON_TASK_NAME;
 
     // Run auton indefinitely until suspended
     while (1) {
-        // TODO: remove or modify after development, this is for debugging
+        // Health check to see if auton_task is still alive and responsive
+        // This is a debug log, as you shouldn't need to see this during normal operations
         ESP_LOGD(TASK_TAG, "Alive! Current ticks elapsed: %d", xTaskGetTickCount());
         auton();
     }
 }
 
 static void opcontrol_task_function(void *arg) {
+    // For task-specific logs
     const char *TASK_TAG = OPCONTROL_TASK_NAME;
     
     TickType_t last_wake;
-    // Run the opcontrol loop indefinitely while suspended
+    // Run the opcontrol loop indefinitely until suspended
     while (1) {
         // Find current tick count
         last_wake = xTaskGetTickCount(); 
-        // TODO: remove or modify after development, this is for debugging
+        // Health check to see if opcontrol_task is still alive and responsive
+        // This is a debug log, as you shouldn't need to see this during normal operations
         ESP_LOGD(TASK_TAG, "Alive! Current ticks elapsed: %d", last_wake);
 
         // Load new joystick data
@@ -199,16 +210,19 @@ extern "C" void app_main(void)
     int64_t last_status_log_us = 0;
 
     // Start and immediately suspend driving mode tasks
+
+    // Initialize handles for both tasks + a status variable
     TaskHandle_t opcontrol_task;
     TaskHandle_t auton_task;
     BaseType_t task_creation_status;
 
-    // create opcontrol task and immediately suspend it
+    // Create the opcontrol task, pin it to CPU1
     task_creation_status = xTaskCreatePinnedToCore(
         opcontrol_task_function, "opcontrol_task", TASK_DEPTH_BYTES, NULL,
         DRIVE_TASK_PRIORITY, &opcontrol_task, DRIVE_TASK_CORE
     );
 
+    // Print an error log and immediately abort if creating task failed for some reason
     if (task_creation_status != pdPASS) {
         ESP_LOGE(TAG, "Creating opcontrol task failed! Error code: %d");
         ESP_LOGE(TAG, "Aborting the program");
@@ -220,12 +234,13 @@ extern "C" void app_main(void)
 
 
     
-    // create opcontrol task
+    // Create the auton task, pin it to CPU1
     task_creation_status = xTaskCreatePinnedToCore(
         auton_task_function, "auton_task", TASK_DEPTH_BYTES, NULL,
         DRIVE_TASK_PRIORITY, &auton_task, DRIVE_TASK_CORE
     );
 
+    // Print an error log and immediately abort if creating task failed for some reason
     if (task_creation_status != pdPASS) {
         ESP_LOGE(TAG, "Creating auton task failed! Error code: %d");
         ESP_LOGE(TAG, "Aborting the program");
@@ -239,9 +254,11 @@ extern "C" void app_main(void)
 
     // Enter main loop
     while (1) {
+        // Initialize joystick data struct
         joystick_data_t js;
         // Loads joystick data into js and stores return value in disconnected
-        // Note: detection logic for connected is currently bugged
+        // Note: detection logic for disconnected is currently bugged
+        // TODO: fix or remove the disconnected detection logic
         bool disconnected = web_server_get_latest_joystick(&js);
         bool stale = web_server_ms_since_latest_joystick() > CONTROL_TIMEOUT_MS;
 
@@ -249,13 +266,13 @@ extern "C" void app_main(void)
         left_motor_reversed = js.left_motor_reversed;
         right_motor_reversed = js.right_motor_reversed;
 
-        // Brake both motors as a precaution if connection dropped or is stale
+        // Set DriveMode to DISABLED as a precaution if connection dropped or is stale
         if (disconnected || stale) active_mode = DriveMode::DISABLED;
             
-        // Switch to autonomous if enabled from the controller webpage
+        // Switch DriveMode to AUTON if autonomous enabled from the controller webpage
         else if (js.is_auton) active_mode = DriveMode::AUTON;
 
-        // Switch to driver control if enabled from the controller webpage
+        // Switch DriveMode to OPCONTROL if driver control enabled from the controller webpage
         else active_mode = DriveMode::OPCONTROL;
 
         // Resume the correct task and suspend the other, based on the driving mode
