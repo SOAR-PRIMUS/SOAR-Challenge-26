@@ -7,6 +7,7 @@
  * @note Requires "WebSocket server support" (`CONFIG_HTTPD_WS_SUPPORT`) to be enabled in sdkconfig.
  */
 
+#include <atomic>
 #include <cmath>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -39,12 +40,32 @@ static const char *TAG = "robot_main";
 // Logging frequency for joystick data 
 #define JS_LOG_PERIOD_US 2 * 1000000 // 2 * 1000000 (1 million) us = 1 log every 2 seconds 
 
+// Default stack depth (in bytes) for driving mode tasks
+#define TASK_DEPTH_BYTES 4096 
+
+// Config params for driving mode tasks
+#define DRIVE_TASK_CORE 1
+#define DRIVE_TASK_PRIORITY 10
+#define OPCONTROL_TASK_NAME "opcontrol_task"
+#define AUTON_TASK_NAME "auton_task"
+
+// Macro for delaying 
+#define DELAY_MS(ms) vTaskDelay(pdMS_TO_TICKS(ms))
+
 // Handles for our motors
 static l298n_motor_handle_t left_motor;
 static l298n_motor_handle_t right_motor;
 
+// Enum for robot driving modes
+enum class DriveMode { DISABLED, AUTON, OPCONTROL };
+
+// Current polarities of motors
 static bool left_motor_reversed = LEFT_MOTOR_REVERSED_DEFAULT;
 static bool right_motor_reversed = RIGHT_MOTOR_REVERSED_DEFAULT;
+
+// current driving mode
+static std::atomic<DriveMode> active_mode{DriveMode::DISABLED};
+
 
 // ----------- Method definitions -----------
 
@@ -55,37 +76,56 @@ static void drive(int32_t left_percent, int32_t right_percent) {
     l298n_motor_set_signed_speed(right_motor, ((right_motor_reversed) ? -1 : 1) * right_percent);
 }
 
+// task_drive_mode = assigned DriveMode of the task calling this shi
+static void auton_delay_ms(uint32_t millis) {
+    // The main control task on CPU0 doesn't require checks for active_mode
+    // This should never run on CPU0, but it's a precaution all the same
+    if (esp_cpu_get_core_id() == 0) {
+        DELAY_MS(millis);
+    }
+
+    else {
+        TickType_t ticks = pdMS_TO_TICKS(millis);
+
+        for (; ticks-- > 0; ticks--) {
+            if (active_mode != DriveMode::AUTON) vTaskSuspend(NULL);
+            vTaskDelay(1);
+        }
+        if (active_mode != DriveMode::AUTON) vTaskSuspend(NULL);
+    }    
+}
+
 // Code to run while in autonomous mode.
 static void auton(void) {
     // Basic autonomous: linear motion test & turning test
 
     ESP_LOGI(TAG, "Moving forward");
     drive(100, 100);
-    vTaskDelay(pdMS_TO_TICKS(1500));
+    auton_delay_ms(1500);
 
     ESP_LOGI(TAG, "Coasting");
     drive(0, 0);
-    vTaskDelay(pdMS_TO_TICKS(500));
+    auton_delay_ms(500);
 
     ESP_LOGI(TAG, "Reverse");
     drive(-100, -100);
-    vTaskDelay(pdMS_TO_TICKS(1500));
+    auton_delay_ms(1500);
 
     ESP_LOGI(TAG, "Coast");
     drive(0, 0);
-    vTaskDelay(pdMS_TO_TICKS(1000));
+    auton_delay_ms(1000);
 
     ESP_LOGI(TAG, "Spin turn right");
     drive(100, -100);
-    vTaskDelay(pdMS_TO_TICKS(800));
+    auton_delay_ms(800);
 
     ESP_LOGI(TAG, "Spin turn left");
     drive(-100, 100);
-    vTaskDelay(pdMS_TO_TICKS(800));
+    auton_delay_ms(800);
 
     ESP_LOGI(TAG, "Coast, pause before repeating demo");
     drive(0, 0);
-    vTaskDelay(pdMS_TO_TICKS(2000));
+    auton_delay_ms(2000);
 }
 
 // Code to run while in driver control mode.
@@ -110,10 +150,44 @@ static void opcontrol(const joystick_data_t *js_data) {
     drive((int32_t)(left_norm * 100), (int32_t)(right_norm * 100));
 }
 
+static void auton_task_function(void *arg) {
+    const char *TASK_TAG = AUTON_TASK_NAME;
+
+    // Run auton indefinitely until suspended
+    while (1) {
+        // TODO: remove or modify after development, this is for debugging
+        ESP_LOGD(TASK_TAG, "Alive! Current ticks elapsed: %d", xTaskGetTickCount());
+        auton();
+    }
+}
+
+static void opcontrol_task_function(void *arg) {
+    const char *TASK_TAG = OPCONTROL_TASK_NAME;
+    
+    TickType_t last_wake;
+    // Run the opcontrol loop indefinitely while suspended
+    while (1) {
+        // Find current tick count
+        last_wake = xTaskGetTickCount(); 
+        // TODO: remove or modify after development, this is for debugging
+        ESP_LOGD(TASK_TAG, "Alive! Current ticks elapsed: %d", last_wake);
+
+        // Load new joystick data
+        joystick_data_t js;
+        web_server_get_latest_joystick(&js);
+        opcontrol(&js);
+
+        // Run the opcontrol loop every 20ms
+        // accounting for the time taken to run by opcontrol() and previous functions
+        xTaskDelayUntil(&last_wake, pdMS_TO_TICKS(CONTROL_LOOP_PERIOD_MS));
+    }
+    
+}
+
 // ----------- Main entry point -----------
 // NOTE: DO NOT REMOVE EXTERN "C", ELSE THE PROGRAM WILL FAIL TO LOAD PROPERLY
 extern "C" void app_main(void)
-{  
+{
     // Initialize motors
     left_motor = create_motor("Left motor", LEFT_IN1_GPIO, LEFT_IN2_GPIO, ENA_GPIO);
     right_motor = create_motor("Right motor", RIGHT_IN1_GPIO, RIGHT_IN2_GPIO, ENB_GPIO);
@@ -123,6 +197,45 @@ extern "C" void app_main(void)
     ESP_ERROR_CHECK(web_server_start());
 
     int64_t last_status_log_us = 0;
+
+    // Start and immediately suspend driving mode tasks
+    TaskHandle_t opcontrol_task;
+    TaskHandle_t auton_task;
+    BaseType_t task_creation_status;
+
+    // create opcontrol task and immediately suspend it
+    task_creation_status = xTaskCreatePinnedToCore(
+        opcontrol_task_function, "opcontrol_task", TASK_DEPTH_BYTES, NULL,
+        DRIVE_TASK_PRIORITY, &opcontrol_task, DRIVE_TASK_CORE
+    );
+
+    if (task_creation_status != pdPASS) {
+        ESP_LOGE(TAG, "Creating opcontrol task failed! Error code: %d");
+        ESP_LOGE(TAG, "Aborting the program");
+        abort();
+    } 
+
+    // Suspend opcontrol task on startup so it can be resumed by the DriveMode controller loop later
+    vTaskSuspend(opcontrol_task);
+
+
+    
+    // create opcontrol task
+    task_creation_status = xTaskCreatePinnedToCore(
+        auton_task_function, "auton_task", TASK_DEPTH_BYTES, NULL,
+        DRIVE_TASK_PRIORITY, &auton_task, DRIVE_TASK_CORE
+    );
+
+    if (task_creation_status != pdPASS) {
+        ESP_LOGE(TAG, "Creating auton task failed! Error code: %d");
+        ESP_LOGE(TAG, "Aborting the program");
+        abort();
+    } 
+
+    // Suspend auton task on startup so it can be resumed by the DriveMode controller loop later
+    vTaskSuspend(auton_task); 
+
+
 
     // Enter main loop
     while (1) {
@@ -137,17 +250,44 @@ extern "C" void app_main(void)
         right_motor_reversed = js.right_motor_reversed;
 
         // Brake both motors as a precaution if connection dropped or is stale
-        if (disconnected || stale) {
+        if (disconnected || stale) active_mode = DriveMode::DISABLED;
+            
+        // Switch to autonomous if enabled from the controller webpage
+        else if (js.is_auton) active_mode = DriveMode::AUTON;
+
+        // Switch to driver control if enabled from the controller webpage
+        else active_mode = DriveMode::OPCONTROL;
+
+        // Resume the correct task and suspend the other, based on the driving mode
+        switch(active_mode) {
+        case DriveMode::AUTON:
+            ESP_LOGD(TAG, "DriveMode is AUTON; suspending opcontrol task and resuming auton task");
+            vTaskSuspend(opcontrol_task);
+            vTaskResume(auton_task);
+            break;
+
+        case DriveMode::OPCONTROL:
+            ESP_LOGD(TAG, "DriveMode is OPCONTROL; suspending auton task and resuming opcontrol task");
+            vTaskSuspend(auton_task);
+            vTaskResume(opcontrol_task);
+            break;
+        
+        // Suspend both tasks if bot is disabled: only executes when connection is stale/disconnected
+        case DriveMode::DISABLED:
+            ESP_LOGD(TAG, "DriveMode is DISABLED; suspending both auton and opcontrol task");
+            vTaskSuspend(auton_task);
+            vTaskSuspend(opcontrol_task);
+            ESP_LOGD(TAG, "DriveMode is DISABLED; braking motors");
             l298n_motor_brake(left_motor);
             l298n_motor_brake(right_motor);
-        }
-        // Switch to autonomous if enabled from the controller webpage
-        else if (js.is_auton) {
-            auton(); 
-        }
-        // Switch to driver control if enabled from the controller webpage
-        else {
-            opcontrol(&js);
+            break;
+        
+        // Failsafe for when active_mode is somehow not set to one of the three DriveMode's
+        default:
+            ESP_LOGW(TAG, "Invalid driving mode state!");
+            ESP_LOGW(TAG, "Disabling as a failsafe...");
+            active_mode = DriveMode::DISABLED;
+            break;
         }
 
         int64_t now_us = esp_timer_get_time(); // Current time in microseconds
@@ -164,14 +304,14 @@ extern "C" void app_main(void)
             // neither of these should run
             // contact the developer if you somehow receive these; save all logs, provide as much information as you can
             if (left_motor_reversed != js.left_motor_reversed) {
-                ESP_LOGE(TAG, "local left motor polarity mismatch with received polarity from controller: should be %d, is %d", js.left_motor_reversed, left_motor_reversed);
+                ESP_LOGW(TAG, "local left motor polarity mismatch with received polarity from controller: should be %d, is %d", js.left_motor_reversed, left_motor_reversed);
             }
             if (right_motor_reversed != js.right_motor_reversed) {
-                ESP_LOGE(TAG, "local right motor polarity mismatch with received polarity from controller: should be %d, is %d", js.right_motor_reversed, right_motor_reversed);
+                ESP_LOGW(TAG, "local right motor polarity mismatch with received polarity from controller: should be %d, is %d", js.right_motor_reversed, right_motor_reversed);
             }
         }
         // Sleep to prevent resource starvation
-        vTaskDelay(pdMS_TO_TICKS(CONTROL_LOOP_PERIOD_MS));
+        DELAY_MS(CONTROL_LOOP_PERIOD_MS);
         
     }
 }
