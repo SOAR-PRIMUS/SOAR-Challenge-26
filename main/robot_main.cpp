@@ -82,7 +82,10 @@ static void drive(int32_t left_percent, int32_t right_percent) {
 // Effectively delays one tick at a time and checks if DriveMode is still set to AUTON
 // If not, suspends the current task
 // Hence this should only be called from auton_task_function until a better method is found that fixes the current issues
-static void auton_delay_ms(uint32_t millis) {
+/**
+ * @returns True if `auton()` needs to restart, else false.
+ */
+static bool auton_delay_ms(uint32_t millis) {
     // The main control task on CPU0 doesn't require checks for active_mode
     // This should never run on CPU0, but it's a precaution all the same
     if (esp_cpu_get_core_id() == 0) {
@@ -91,14 +94,15 @@ static void auton_delay_ms(uint32_t millis) {
 
     else {
         // Convert delay time in milliseconds to CPU ticks, then count down by each tick
-        for (TickType_t ticks = pdMS_TO_TICKS(millis); ticks-- > 0; ticks--) {
-            if (active_mode != DriveMode::AUTON) vTaskSuspend(NULL); // Suspend if no longer in auton mode
+        for (TickType_t ticks = pdMS_TO_TICKS(millis); ticks > 0; ticks--) {
+            if (active_mode != DriveMode::AUTON) return true; // Suspend if no longer in auton mode
             vTaskDelay(1); // Else delay one tick and check again
-        }
-        // Additional check to prevent rest of auton() after a delay from executing
-        // in case DriveMode suddenly changed
-        if (active_mode != DriveMode::AUTON) vTaskSuspend(NULL); 
-    }    
+        }   
+    }
+
+    // Additional check to prevent rest of auton() after a delay from executing
+    // in case DriveMode suddenly changed
+    return active_mode != DriveMode::AUTON;
 }
 
 // Code to run while in autonomous mode.
@@ -107,31 +111,31 @@ static void auton(void) {
 
     ESP_LOGI(TAG, "Moving forward");
     drive(100, 100);
-    auton_delay_ms(1500);
+    if(auton_delay_ms(1500)) return;
 
     ESP_LOGI(TAG, "Coasting");
     drive(0, 0);
-    auton_delay_ms(500);
+    if(auton_delay_ms(500)) return;
 
     ESP_LOGI(TAG, "Reverse");
     drive(-100, -100);
-    auton_delay_ms(1500);
+    if(auton_delay_ms(1500)) return;
 
     ESP_LOGI(TAG, "Coast");
     drive(0, 0);
-    auton_delay_ms(1000);
+    if(auton_delay_ms(1000)) return;
 
     ESP_LOGI(TAG, "Spin turn right");
     drive(100, -100);
-    auton_delay_ms(800);
+    if(auton_delay_ms(800)) return;
 
     ESP_LOGI(TAG, "Spin turn left");
     drive(-100, 100);
-    auton_delay_ms(800);
+    if(auton_delay_ms(800)) return;
 
     ESP_LOGI(TAG, "Coast, pause before repeating demo");
     drive(0, 0);
-    auton_delay_ms(2000);
+    if(auton_delay_ms(2000)) return;
 }
 
 // Code to run while in driver control mode.
@@ -163,6 +167,8 @@ static void auton_task_function(void *arg) {
 
     // Run auton indefinitely until suspended
     while (1) {
+        while (active_mode != DriveMode::AUTON) vTaskSuspend(NULL);
+
         // Health check to see if auton_task is still alive and responsive
         // This is a debug log, as you shouldn't need to see this during normal operations
         ESP_LOGD(TASK_TAG, "Alive! Current ticks elapsed: %d", xTaskGetTickCount());
@@ -177,6 +183,9 @@ static void opcontrol_task_function(void *arg) {
     TickType_t last_wake;
     // Run the opcontrol loop indefinitely until suspended
     while (1) {
+        // Suspend task if a different drive mode is selected
+        if (active_mode != DriveMode::OPCONTROL) vTaskSuspend(NULL);
+
         // Find current tick count
         last_wake = xTaskGetTickCount(); 
         // Health check to see if opcontrol_task is still alive and responsive
@@ -224,15 +233,12 @@ extern "C" void app_main(void)
 
     // Print an error log and immediately abort if creating task failed for some reason
     if (task_creation_status != pdPASS) {
-        ESP_LOGE(TAG, "Creating opcontrol task failed! Error code: %d");
+        ESP_LOGE(TAG, "Creating opcontrol task failed! FreeRTOS error code: %s", (int)task_creation_status);
+        ESP_LOGE(TAG, "Refer to github.com/espressif/esp-idf/.../FreeRTOS-Kernel/include/freertos/projdefs.h to find the error name");
         ESP_LOGE(TAG, "Aborting the program");
         abort();
     } 
-
-    // Suspend opcontrol task on startup so it can be resumed by the DriveMode controller loop later
-    vTaskSuspend(opcontrol_task);
-
-
+    
     
     // Create the auton task, pin it to CPU1
     task_creation_status = xTaskCreatePinnedToCore(
@@ -242,14 +248,11 @@ extern "C" void app_main(void)
 
     // Print an error log and immediately abort if creating task failed for some reason
     if (task_creation_status != pdPASS) {
-        ESP_LOGE(TAG, "Creating auton task failed! Error code: %d");
+        ESP_LOGE(TAG, "Creating auton task failed! Error code: %d", (int)task_creation_status);
+        ESP_LOGE(TAG, "Refer to github.com/espressif/esp-idf/.../FreeRTOS-Kernel/include/freertos/projdefs.h to find the error name");
         ESP_LOGE(TAG, "Aborting the program");
         abort();
     } 
-
-    // Suspend auton task on startup so it can be resumed by the DriveMode controller loop later
-    vTaskSuspend(auton_task); 
-
 
 
     // Enter main loop
@@ -279,21 +282,17 @@ extern "C" void app_main(void)
         switch(active_mode) {
         case DriveMode::AUTON:
             ESP_LOGD(TAG, "DriveMode is AUTON; suspending opcontrol task and resuming auton task");
-            vTaskSuspend(opcontrol_task);
             vTaskResume(auton_task);
             break;
 
         case DriveMode::OPCONTROL:
             ESP_LOGD(TAG, "DriveMode is OPCONTROL; suspending auton task and resuming opcontrol task");
-            vTaskSuspend(auton_task);
             vTaskResume(opcontrol_task);
             break;
         
         // Suspend both tasks if bot is disabled: only executes when connection is stale/disconnected
         case DriveMode::DISABLED:
-            ESP_LOGD(TAG, "DriveMode is DISABLED; suspending both auton and opcontrol task");
-            vTaskSuspend(auton_task);
-            vTaskSuspend(opcontrol_task);
+            ESP_LOGD(TAG, "DriveMode is DISABLED; auton and opcontrol tasks will suspend themselves");
             ESP_LOGD(TAG, "DriveMode is DISABLED; braking motors");
             l298n_motor_brake(left_motor);
             l298n_motor_brake(right_motor);
