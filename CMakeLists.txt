@@ -2,4 +2,4 @@
 # CMakeLists.txt in order to build the app.
 cmake_minimum_required(VERSION 3.16)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(soar_challenge_26 VERSION 1.0.3)
+project(soar_challenge_26 VERSION 1.0.3.1)

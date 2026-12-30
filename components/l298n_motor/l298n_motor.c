@@ -7,18 +7,13 @@
  * Source code for the L298N motor channel driver abstraction.  
  */
 
-#include <stdlib.h>
-#include <driver/gpio.h>
-#include <driver/mcpwm_prelude.h>
-#include <esp_log.h>
-#include <esp_check.h>
-
 #include "l298n_motor.h"
 
 // Component-specific tag for logging
 static const char *TAG = "l298n_motor";
 
 // PWM tuning values
+
 #define MOTOR_MCPWM_GROUP_ID             0
 #define MOTOR_MCPWM_TIMER_RESOLUTION_HZ  1000000  // 1 MHz -> 1 tick = 1us
 #define MOTOR_PWM_FREQ_HZ                1000     // 1 kHz
@@ -33,6 +28,11 @@ struct l298n_motor_t {
     uint32_t period_ticks;
 };
 
+typedef struct {
+    int group_id;           // MCPWM group ID, [0, SOC_MCPWM_GROUPS-1] 
+    uint32_t resolution_hz; // MCPWM timer tick resolution, in Hz
+} l298n_motor_mcpwm_config_t;
+
 // Internal: struct to collect motor config params
 typedef struct {
     int in1_gpio_num;     // GPIO pin wired to the L298N's first IN pin
@@ -40,11 +40,6 @@ typedef struct {
     int en_gpio_num;      // GPIO pin wired to the L298N's EN pin, PWM-driven
     uint32_t pwm_freq_hz; // PWM frequency applied to the EN pin
 } l298n_motor_config_t;
-
-typedef struct {
-    int group_id;           // MCPWM group ID, [0, SOC_MCPWM_GROUPS-1] 
-    uint32_t resolution_hz; // MCPWM timer tick resolution, in Hz
-} l298n_motor_mcpwm_config_t;
 
 // Internal method: initialize motor & MCPWM device
 esp_err_t l298n_motor_new_mcpwm_device(const l298n_motor_config_t *config,

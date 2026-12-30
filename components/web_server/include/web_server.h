@@ -14,7 +14,22 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_err.h"
+#include "esp_wifi.h"
+#include "esp_netif.h"
+#include "esp_event.h"
+#include "nvs_flash.h"
+#include "esp_mac.h"
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -49,6 +64,8 @@ esp_err_t web_server_start(void);
 
 /**
  * @brief Stops the HTTP server.
+ * 
+ * This function is idempotent. Calling it after the server is stopped has no effect, and will not print a log message.
  * 
  * @param None
  * 

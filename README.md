@@ -7,38 +7,37 @@ hihi, here's a cool code template for SOAR Challenge '26 I think
 ### Visual Studio Code (VSCode)
 - PC (Windows, macOS or Linux)
 - Visual Studio Code (duh)
-- 1x robot kit
+- 1x PRIMUS robot kit
 - 1x micro-USB cable
 
 ### Command Line (CLI)
 - PC (Windows, macOS or Linux)
 - Any code or text editor
-- 1x robot kit
+- 1x PRIMUS robot kit
 - 1x micro-USB cable
 
-## Installing ESP-IDF
+## Installing ESP-IDF v6.1
 ### VSCode
 Follow the steps in [this guide](https://docs.espressif.com/projects/vscode-esp-idf-extension/en/latest/installation.html#).
 
 ### CLI
 Follow the steps as per your operating system:
-- [Windows](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/get-started/windows-setup.html)
-- [macOS](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/get-started/macos-setup.html)
-- [Linux](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/get-started/linux-setup.html)
+- [Windows](https://docs.espressif.com/projects/esp-idf/en/release-v6.1/esp32/get-started/windows-setup.html)
+- [macOS](https://docs.espressif.com/projects/esp-idf/en/release-v6.1/esp32/get-started/macos-setup.html)
+- [Linux](https://docs.espressif.com/projects/esp-idf/en/release-v6.1/esp32/get-started/linux-setup.html)
 
 ### After installing ESP-IDF
 Once done, **check** that Git and Python were installed during this process; if not, you will need to do it manually. (Python 3.10+ is required to work with ESP-IDF.)
 
-## Flashing to ESP32
+## Flashing to your ESP32
 ### VSCode
 1. Clone this repository from GitHub and open it in Visual Studio Code.
-2. Modify `robot_main.cpp` to add the following:
+2. Modify `drive_functions.cpp` to add the following:
     1. Autonomous code in `auton()`.
-    2. Driver control code in `opcontrol()`.
-3. Open the SDK Configuration editor in the ESP-IDF extension menu.
-4. Enable `WebSocket server support` (under Component config > HTTP Server) and press Save.
-5. Open the ESP-IDF Terminal in the ESP-IDF extension menu.
-6. Once you've entered the virtual environment (you should see `(venv)` in your command-line prompt), run `idf.py flash`.
+    2. **If you want to add your own**, then driver control code in `opcontrol()`.
+3. Open the ESP-IDF extension menu from the side bar (Activity Bar).
+4. Click `Flash Device`. It will build the project for you, if you haven't done so already.
+    1. Alternatively, click `Open ESP-IDF Terminal` and run `idf.py flash` in the terminal session that opens.
 
 ### CLI
 1. Clone this repository from GitHub and note the path.
@@ -51,12 +50,7 @@ Once done, **check** that Git and Python were installed during this process; if 
         1. On Windows, click the `IDF_vX.Y.Z_Powershell` shortcut on your desktop to open a PowerShell session with the environment activated (where `X.Y.Z` is the version number).
         2. On Linux or macOS, you should see a command to activate the ESP-IDF environment after successfully installing EIM CLI, such as `source "/Users/username/.espressif/tools/activate_idf_vX.Y.Z.sh"`. Run said command in a terminal session.
 3. Navigate to the directory where you cloned this repository.
-4. Run `idf.py set-target esp32s3` to set your build target to ESP32-S3.
-5. Run `idf.py menuconfig` to open the SDK Configuration menu.
-6. Navigate to `Component config` > `HTTP Server`.
-7. Ensure `WebSocket server support` is enabled (it should read `[*] WebSocket server support`, with the asterisk between the square brackets).
-8. Save and quit the SDK Configuration menu (`s` > `q`), returning to your terminal window.
-9. Run `idf.py flash` to build and flash the ESP32-S3 binary image to your board.
+4. Run `idf.py flash` to build and flash the ESP32-S3 binary image to your board.
     1. If you plugged in the USB cable to your ESP32 (in the **USB** port on the board), then specifying the port isn't necessary; `idf.py` will automatically detect it for you.
 
 
@@ -82,13 +76,18 @@ The issue should become apparent in the logs. For this, we recommend you write c
 #### How do I exit the monitor session?
 Press `Ctrl+]` (`Ctrl+T` then `Ctrl+X` if your hand can't span that far) or mash your keyboard interrupt key combination (`Ctrl+C` on Windows) until the logs stop printing.
 
+#### How do I save my logs from `idf.py monitor` to a file?
+Run `idf.py monitor` in your ESP-IDF terminal, press `Ctrl+T` then `Ctrl+L` (or the equivalent for macOS/Linux) to start capturing. Press the same combination again when you want to stop capturing and save it to the file. Additionally, Montitor will still print out logs to your console for you to read.
+
+**Note** that you won't see anything in the log file until you press the combination the second time. Do not panic if it is initially empty.
+
 #### In my code editor, CMake shows an error in the main folder's CMakeLists.txt!
 It should read similar to the following:
 
 ```
     cmake_minimum_required(VERSION 3.16)
     include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-    project(soar_challenge_26)
+    project(soar_challenge_26 VERSION x.y.z(.w))
 ```
 
 `soar_challenge_26` may be replaced by any project name and isn't important. If your CMakeLists follows this, then check if the error is caused by `IDF_PATH` not resolving. You will see a message after hovering on the red squiggle, similar to:
