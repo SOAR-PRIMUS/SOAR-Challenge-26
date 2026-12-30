@@ -13,6 +13,12 @@
 #pragma once
 
 #include <stdint.h>
+#include <stdlib.h>
+#include <driver/gpio.h>
+#include <driver/mcpwm_prelude.h>
+#include <esp_log.h>
+#include <esp_check.h>
+
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -31,6 +37,8 @@ typedef struct l298n_motor_t *l298n_motor_handle_t;
  * @param in1 GPIO pin wired to the L298N's first IN pin
  * @param in2 GPIO pin wired to the L298N's second IN pin
  * @param en GPIO pin wired to the L298N's EN pin
+ * 
+ * @returns A `l298n_motor_handle_t` motor handle struct.
  */
 l298n_motor_handle_t create_motor(const char *label, int in1, int in2, int en);
 
@@ -39,6 +47,8 @@ l298n_motor_handle_t create_motor(const char *label, int in1, int in2, int en);
  * Combine with `l298n_motor_set_speed()` to move.
  * 
  * @param motor Handle for the motor
+ * 
+ * @returns An ESP error code (`esp_err_t`), or `ESP_OK` if the operation was successful. 
  */
 esp_err_t l298n_motor_set_forward(l298n_motor_handle_t motor);
 
@@ -47,6 +57,8 @@ esp_err_t l298n_motor_set_forward(l298n_motor_handle_t motor);
  * Combine with `l298n_motor_set_speed()` to move.
  * 
  * @param motor Handle for the motor
+ * 
+ * @returns An ESP error code (`esp_err_t`), or `ESP_OK` if the operation was successful.
  */
 esp_err_t l298n_motor_set_reverse(l298n_motor_handle_t motor);
 
@@ -54,6 +66,8 @@ esp_err_t l298n_motor_set_reverse(l298n_motor_handle_t motor);
  * @brief Coast the motor by setting both input pins to LOW and no duty.
  * 
  * @param motor Handle for the motor
+ * 
+ * @returns An ESP error code (`esp_err_t`), or `ESP_OK` if the operation was successful.
  */
 esp_err_t l298n_motor_set_coast(l298n_motor_handle_t motor);
 
@@ -62,39 +76,57 @@ esp_err_t l298n_motor_set_coast(l298n_motor_handle_t motor);
  *        (dynamic brake). Draws more current than coasting, use sparingly.
  * 
  * @param motor Handle for the motor
+ * 
+ * @returns An ESP error code (`esp_err_t`), or `ESP_OK` if the operation was successful.
  */
 esp_err_t l298n_motor_brake(l298n_motor_handle_t motor);
 
 /**
  * @brief Set PWM duty applied to the EN pin, independent of the direction the motor is set to.
+ * 
  * @param motor Handle for the motor
  * @param percent Ranges from 0-100; clamps values
+ * 
+ * @returns An ESP error code (`esp_err_t`), or `ESP_OK` if the operation was successful.
  */
 esp_err_t l298n_motor_set_speed(l298n_motor_handle_t motor, uint32_t percent);
 
 /**
  * @brief Convenience method that sets the direction and speed of the motor.
+ * 
  * @note Sign of `percent` represents the direction, where positive is forward and 0 coasts. Magnitude represents the speed.
+ * 
  * @param motor Handle for the motor
  * @param percent Ranges from -100 to 100 inclusive; 0 coasts the motor
+ * 
+ * @returns An ESP error code (`esp_err_t`), or `ESP_OK` if the operation was successful.
  */
 esp_err_t l298n_motor_set_signed_speed(l298n_motor_handle_t motor, int32_t percent);
 
 /**
  * @brief (Re)start the EN pin's PWM output.
+ * 
  * @param motor Handle for the motor
+ * 
+ * @returns An ESP error code (`esp_err_t`), or `ESP_OK` if the operation was successful.
  */
 esp_err_t l298n_motor_enable(l298n_motor_handle_t motor);
 
 /**
  * @brief Stop the EN pin's PWM output and release the direction pins.
+ * 
  * @param motor Handle for the motor
+ * 
+ * @returns An ESP error code (`esp_err_t`), or `ESP_OK` if the operation was successful.
  */
 esp_err_t l298n_motor_disable(l298n_motor_handle_t motor);
 
 /**
  * @brief Destroy MCPWM resources and free the motor handle.
+ * 
  * @param motor Handle for the motor
+ * 
+ * @returns An ESP error code (`esp_err_t`), or `ESP_OK` if the operation was successful.
  */
 esp_err_t l298n_motor_del(l298n_motor_handle_t motor);
 

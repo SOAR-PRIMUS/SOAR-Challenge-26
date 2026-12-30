@@ -1,14 +1,22 @@
+/**
+ * @file drive_functions.cpp
+ * 
+ * Contains the driving mode functions. Modify this file to control the logic during
+ * autonomous and driver control.
+ */
+
 #include "esp_log.h"
 #include "drive_functions.h"
 
+// File-specific tag for logging
 static const char *TAG = "drive_functions";
 
-// Macro for delaying
-// NOTE: USE THIS, OR YOUR AUTON WILL BE UNABLE TO EXIT EARLY IF SWITCHING TO OPCONTROL
+// Macro for delaying a set amount of milliseconds.
+// NOTE: USE THIS ONLY. IF YOU USE A BARE `wait_ms(ms)`, YOUR AUTON WILL BE UNABLE TO EXIT EARLY
+// WHEN SWITCHING TO OPCONTROL.
 #define DELAY_MS(ms) if(wait_ms(ms)) return
 
 
-// Code to run while in autonomous mode.
 void auton(void) {
     // Basic autonomous: linear motion test & turning test
 
@@ -41,7 +49,6 @@ void auton(void) {
     DELAY_MS(2000);
 }
 
-// Code to run while in driver control mode.
 void opcontrol(const joystick_data_t *js_data) {
     // Basic implementation of arcade drive
 
