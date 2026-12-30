@@ -8,15 +8,15 @@
  */
 
 #include <atomic>
-#include <cmath>
+
+#include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "esp_log.h"
-#include "esp_err.h"
-#include "esp_timer.h"
 
 #include "web_server.h"
 #include "l298n_motor.h"
+#include "drive_functions.h"
 
 // Component-specific tag for logging
 static const char *TAG = "robot_main";
@@ -38,7 +38,7 @@ static const char *TAG = "robot_main";
 #define CONTROL_TIMEOUT_MS      4000 // Coast motors if web page does not respond for these many millis 
 
 // Logging frequency for joystick data 
-#define JS_LOG_PERIOD_US 2 * 1000000 // 2 * 1000000 (1 million) us = 1 log every 2 seconds 
+#define JS_LOG_PERIOD_MS 2000 // 2 * 1000 ms = 1 log every 2 seconds 
 
 // Default stack depth (in bytes) for driving mode tasks
 #define TASK_DEPTH_BYTES 4096 
@@ -72,11 +72,10 @@ static std::atomic<DriveMode> active_mode{DriveMode::DISABLED};
 
 // Convenience method: sets left & right motors to specified percentage values.
 // Sign denotes direction, magnitude denotes speed.
-static void drive(int32_t left_percent, int32_t right_percent) {
+void drive(int32_t left_percent, int32_t right_percent) {
     l298n_motor_set_signed_speed(left_motor, ((left_motor_reversed) ? -1 : 1) * left_percent);
     l298n_motor_set_signed_speed(right_motor, ((right_motor_reversed) ? -1 : 1) * right_percent);
 }
-
 
 // Current method of active_mode-aware delays during the auton task
 // Effectively delays one tick at a time and checks if DriveMode is still set to AUTON
@@ -85,7 +84,7 @@ static void drive(int32_t left_percent, int32_t right_percent) {
 /**
  * @returns True if `auton()` needs to restart, else false.
  */
-static bool auton_delay_ms(uint32_t millis) {
+bool wait_ms(uint32_t millis) {
     // The main control task on CPU0 doesn't require checks for active_mode
     // This should never run on CPU0, but it's a precaution all the same
     if (esp_cpu_get_core_id() == 0) {
@@ -105,60 +104,6 @@ static bool auton_delay_ms(uint32_t millis) {
     return active_mode != DriveMode::AUTON;
 }
 
-// Code to run while in autonomous mode.
-static void auton(void) {
-    // Basic autonomous: linear motion test & turning test
-
-    ESP_LOGI(TAG, "Moving forward");
-    drive(100, 100);
-    if(auton_delay_ms(1500)) return;
-
-    ESP_LOGI(TAG, "Coasting");
-    drive(0, 0);
-    if(auton_delay_ms(500)) return;
-
-    ESP_LOGI(TAG, "Reverse");
-    drive(-100, -100);
-    if(auton_delay_ms(1500)) return;
-
-    ESP_LOGI(TAG, "Coast");
-    drive(0, 0);
-    if(auton_delay_ms(1000)) return;
-
-    ESP_LOGI(TAG, "Spin turn right");
-    drive(100, -100);
-    if(auton_delay_ms(800)) return;
-
-    ESP_LOGI(TAG, "Spin turn left");
-    drive(-100, 100);
-    if(auton_delay_ms(800)) return;
-
-    ESP_LOGI(TAG, "Coast, pause before repeating demo");
-    drive(0, 0);
-    if(auton_delay_ms(2000)) return;
-}
-
-// Code to run while in driver control mode.
-static void opcontrol(const joystick_data_t *js_data) {
-    // Basic implementation of arcade drive
-
-    float throttle = -js_data->throttle_y;
-    float steer = js_data->steer_x;
-
-    float left_norm = throttle + steer;
-    float right_norm = throttle - steer;
-
-    // Preserve steer:throttle ratio when clamping
-    // to avoid loss of one when the other hits max values
-    float max_magnitude = fmaxf(fabsf(left_norm), fabsf(right_norm));
-    if (max_magnitude > 1.0f) {
-        left_norm = left_norm / max_magnitude;
-        right_norm = right_norm / max_magnitude;
-    }
-
-    // Multiply by 100 + cast to signed int32 before sending to drive() as percentages
-    drive((int32_t)(left_norm * 100), (int32_t)(right_norm * 100));
-}
 
 // Function executed by auton_task; ignores any args passed
 static void auton_task_function(void *arg) {
@@ -176,6 +121,7 @@ static void auton_task_function(void *arg) {
     }
 }
 
+// Function executed by auton_task; ignores any args passed
 static void opcontrol_task_function(void *arg) {
     // For task-specific logs
     const char *TASK_TAG = OPCONTROL_TASK_NAME;
@@ -195,6 +141,8 @@ static void opcontrol_task_function(void *arg) {
         // Load new joystick data
         joystick_data_t js;
         web_server_get_latest_joystick(&js);
+
+        // Pass fresh joystick data to opcontrol()
         opcontrol(&js);
 
         // Run the opcontrol loop every 20ms
@@ -216,10 +164,6 @@ extern "C" void app_main(void)
     // Start web server
     ESP_ERROR_CHECK(web_server_start());
 
-    int64_t last_status_log_us = 0;
-
-    // Start and immediately suspend driving mode tasks
-
     // Initialize handles for both tasks + a status variable
     TaskHandle_t opcontrol_task;
     TaskHandle_t auton_task;
@@ -233,8 +177,8 @@ extern "C" void app_main(void)
 
     // Print an error log and immediately abort if creating task failed for some reason
     if (task_creation_status != pdPASS) {
-        ESP_LOGE(TAG, "Creating opcontrol task failed! FreeRTOS error code: %s", (int)task_creation_status);
-        ESP_LOGE(TAG, "Refer to github.com/espressif/esp-idf/.../FreeRTOS-Kernel/include/freertos/projdefs.h to find the error name");
+        ESP_LOGE(TAG, "Creating opcontrol task failed! FreeRTOS error code: %d", (int)task_creation_status);
+        ESP_LOGE(TAG, "Refer to https://github.com/espressif/esp-idf/blob/master/components/freertos/FreeRTOS-Kernel/include/freertos/projdefs.h to find the error name");
         ESP_LOGE(TAG, "Aborting the program");
         abort();
     } 
@@ -249,7 +193,7 @@ extern "C" void app_main(void)
     // Print an error log and immediately abort if creating task failed for some reason
     if (task_creation_status != pdPASS) {
         ESP_LOGE(TAG, "Creating auton task failed! Error code: %d", (int)task_creation_status);
-        ESP_LOGE(TAG, "Refer to github.com/espressif/esp-idf/.../FreeRTOS-Kernel/include/freertos/projdefs.h to find the error name");
+        ESP_LOGE(TAG, "Refer to https://github.com/espressif/esp-idf/blob/master/components/freertos/FreeRTOS-Kernel/include/freertos/projdefs.h to find the error name");
         ESP_LOGE(TAG, "Aborting the program");
         abort();
     } 
@@ -265,6 +209,8 @@ extern "C" void app_main(void)
         bool disconnected = web_server_get_latest_joystick(&js);
         bool stale = web_server_ms_since_latest_joystick() > CONTROL_TIMEOUT_MS;
 
+
+
         // update polarities
         left_motor_reversed = js.left_motor_reversed;
         right_motor_reversed = js.right_motor_reversed;
@@ -277,6 +223,8 @@ extern "C" void app_main(void)
 
         // Switch DriveMode to OPCONTROL if driver control enabled from the controller webpage
         else active_mode = DriveMode::OPCONTROL;
+
+
 
         // Resume the correct task and suspend the other, based on the driving mode
         switch(active_mode) {
@@ -306,16 +254,17 @@ extern "C" void app_main(void)
             break;
         }
 
-        int64_t now_us = esp_timer_get_time(); // Current time in microseconds
 
-        // Write current joystick data to console
-        // Logging frequency controlled by JS_LOG_PERIOD_US
-        if (now_us - last_status_log_us > JS_LOG_PERIOD_US) { 
-            last_status_log_us = now_us;
+        // Logging section
+        // Prints out joystick data (INFO) and last wake time (DEBUG)
+        TickType_t last_wake = xTaskGetTickCount();
+        if (pdTICKS_TO_MS(last_wake) % JS_LOG_PERIOD_MS == 0) {
+            ESP_LOGD(TAG, "last_wake in millis: %d", pdTICKS_TO_MS(last_wake));
+
             ESP_LOGI(TAG, "disconnected=%d stale=%d auton=%d steer_x=%.2f steer_y=%.2f throttle_x=%.2f throttle_y=%.2f left_reversed=%s right_reversed=%s",
-                     disconnected, stale, js.is_auton, js.steer_x, js.steer_y,
-                     js.throttle_x, js.throttle_y, (left_motor_reversed) ? "TRUE" : "FALSE",
-                     (right_motor_reversed) ? "TRUE" : "FALSE");
+                        disconnected, stale, js.is_auton, js.steer_x, js.steer_y,
+                        js.throttle_x, js.throttle_y, (left_motor_reversed) ? "TRUE" : "FALSE",
+                        (right_motor_reversed) ? "TRUE" : "FALSE");
             
             // neither of these should run
             // contact the developer if you somehow receive these; save all logs, provide as much information as you can
@@ -326,8 +275,8 @@ extern "C" void app_main(void)
                 ESP_LOGW(TAG, "local right motor polarity mismatch with received polarity from controller: should be %d, is %d", js.right_motor_reversed, right_motor_reversed);
             }
         }
-        // Sleep to prevent resource starvation
-        DELAY_MS(CONTROL_LOOP_PERIOD_MS);
-        
+
+        // Delay to prevent resource starvation
+        xTaskDelayUntil(&last_wake, pdMS_TO_TICKS(CONTROL_LOOP_PERIOD_MS));
     }
 }
