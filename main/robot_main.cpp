@@ -7,6 +7,8 @@
  * @note Requires "WebSocket server support" (`CONFIG_HTTPD_WS_SUPPORT`) to be enabled in sdkconfig.
  */
 
+#error CI test to robot_main.cpp
+
 #include <atomic>
 
 #include "esp_log.h"
