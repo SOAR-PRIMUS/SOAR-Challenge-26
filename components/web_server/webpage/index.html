@@ -320,18 +320,18 @@ setInterval(function () {
         ty = throttleStick.y;
     }
 
-    var leftPolarity = leftPolarityToggleEl.checked ? -1 : 1;
-    var rightPolarity = rightPolarityToggleEl.checked ? -1 : 1;
+    var leftMotorReversed = leftPolarityToggleEl.checked ? 1 : 0;
+    var rightMotorReversed = rightPolarityToggleEl.checked ? 1 : 0;
 
     document.getElementById('readout').innerText =
         'steer: ' + sx.toFixed(2) + ', ' + sy.toFixed(2) +
         '   throttle: ' + tx.toFixed(2) + ', ' + ty.toFixed(2) +
-        '   polarity L/R: ' + leftPolarity + '/' + rightPolarity;
+        '   reversed L/R: ' + (leftMotorReversed == 1 ? 'T' : 'F') + '/' + (rightMotorReversed == 1 ? 'T' : 'F');
 
     var msg = sx.toFixed(2) + ',' + sy.toFixed(2) + ',' +
               tx.toFixed(2) + ',' + ty.toFixed(2) + ',' +
               (isAuton ? '1' : '0') + ',' +
-              leftPolarity + ',' + rightPolarity;
+              leftMotorReversed + ',' + rightMotorReversed;
     connection.send(msg);
 }, 60);
 </script>
