@@ -199,10 +199,8 @@ extern "C" void app_main(void)
         // Initialize joystick data struct
         joystick_data_t js;
         
-        // Loads joystick data into js and stores return value in disconnected
-        // Note: detection logic for disconnected is currently bugged
-        // TODO: fix or remove the disconnected detection logic
-        bool disconnected = web_server_get_latest_joystick(&js);
+        // Loads joystick data into js
+        web_server_get_latest_joystick(&js);
         bool stale = web_server_ms_since_latest_joystick() > CONTROL_TIMEOUT_MS;
 
 
@@ -212,7 +210,7 @@ extern "C" void app_main(void)
         right_motor_reversed = js.right_motor_reversed;
 
         // Set DriveMode to DISABLED as a precaution if connection dropped or is stale
-        if (disconnected || stale) active_mode = DriveMode::DISABLED;
+        if (stale) active_mode = DriveMode::DISABLED;
             
         // Switch DriveMode to AUTON if autonomous enabled from the controller webpage
         else if (js.is_auton) active_mode = DriveMode::AUTON;
@@ -259,8 +257,8 @@ extern "C" void app_main(void)
         if (pdTICKS_TO_MS(last_wake) % JS_LOG_PERIOD_MS == 0) {
             ESP_LOGD(TAG, "last_wake in millis: %d", pdTICKS_TO_MS(last_wake));
 
-            ESP_LOGI(TAG, "Disconnected=%s stale=%s is_auton=%s steer_x=%.2f steer_y=%.2f throttle_x=%.2f throttle_y=%.2f left_reversed=%s right_reversed=%s",
-                        (disconnected) ? "YES" : "NO", (stale) ? "YES" : "NO", (js.is_auton) ? "YES" : "NO",
+            ESP_LOGI(TAG, "stale=%s is_auton=%s steer_x=%.2f steer_y=%.2f throttle_x=%.2f throttle_y=%.2f left_reversed=%s right_reversed=%s",
+                        (stale) ? "YES" : "NO", (js.is_auton) ? "YES" : "NO",
                         js.steer_x, js.steer_y, js.throttle_x, js.throttle_y,
                         (left_motor_reversed) ? "YES" : "NO", (right_motor_reversed) ? "YES" : "NO");
             

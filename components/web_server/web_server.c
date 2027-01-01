@@ -31,8 +31,8 @@ static const char *TAG = "web_server";
 
 #define DEFAULT_WIFI_AP_SSID       "RobotControl_DEFAULT"
 #define DEFAULT_WIFI_AP_PASSWORD   "robot1234"
-#define WIFI_AP_CHANNEL    1
-#define WIFI_AP_MAX_CONN   2
+#define WIFI_AP_CHANNEL    1    // Soft-AP channel
+#define WIFI_AP_MAX_CONN   1    // maximum connections to the Soft-AP
 
 
 // Embedded copy of webpage/index.html
